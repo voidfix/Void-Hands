@@ -1,4 +1,3 @@
-
 name: Compilar Void Hands
 on: workflow_dispatch
 jobs:
@@ -15,8 +14,8 @@ jobs:
           cat > horizon-mod.toml <<'FIM'
           id = "void_hands"
           name = "Void Hands"
-          version = "0.1.0"
-          description = "Animações suaves da mão em primeira pessoa. F9 liga ou desliga."
+          version = "0.2.0"
+          description = "Animações suaves da mão em primeira pessoa. F9 liga ou desliga, R faz um giro."
           authors = ["Fexxx"]
           api = "0.1"
           side = "client"
@@ -28,7 +27,7 @@ jobs:
           cat > Cargo.toml <<'FIM'
           [package]
           name = "void_hands"
-          version = "0.1.0"
+          version = "0.2.0"
           edition = "2024"
           publish = false
           [lib]
@@ -48,13 +47,16 @@ jobs:
               render::{self, HandAnimations},
           };
           const TECLA: &str = "ligar";
+          const GIRO: &str = "giro";
+          const DURACAO_GIRO: f32 = 0.9;
           const TAMANHO_NORMAL: f32 = 0.75;
-          const TAMANHO: f32 = 0.60;
+          const TAMANHO: f32 = 0.70;
           const TRANSICAO: f32 = 0.35;
           struct VoidHands {
               ligado: bool,
               mistura: f32,
               relogio: f32,
+              giro: f32,
           }
           impl VoidHands {
               fn animacoes(&self) {
@@ -62,31 +64,38 @@ jobs:
                   let forca = |v: f32| if l { v } else { 0.0 };
                   render::set_hand_animations(HandAnimations {
                       enabled: l,
-                      arm_holds_items: l,
-                      sway: forca(0.75),
-                      bob: forca(0.70),
-                      breathe: forca(0.90),
-                      swing: forca(1.10),
-                      equip: forca(1.50),
+                      arm_holds_items: false,
+                      sway: forca(1.00),
+                      bob: forca(1.00),
+                      breathe: forca(1.60),
+                      swing: forca(2.00),
+                      equip: forca(2.00),
                   });
               }
               fn posicionar(&self) {
                   let m = self.mistura * self.mistura * (3.0 - 2.0 * self.mistura);
-                  let lento = (self.relogio * 1.6).sin();
-                  let outro = (self.relogio * 0.9).cos();
+                  let t = self.relogio;
+                  let p = if self.giro > 0.0 { 1.0 - self.giro / DURACAO_GIRO } else { 0.0 };
+                  let arco = (p * std::f32::consts::PI).sin();
+                  let volta = (p * std::f32::consts::TAU).sin();
                   render::set_hand_size(TAMANHO_NORMAL + (TAMANHO - TAMANHO_NORMAL) * m);
                   render::set_hand_offset(
-                      (-0.12 + 0.010 * outro) * m,
-                      (0.015 * lento) * m,
-                      0.08 * m,
+                      (0.020 * (t * 1.1).sin() - 0.10 * arco) * m,
+                      (0.025 * (t * 2.2).sin() + 0.14 * arco) * m,
+                      0.06 * arco * m,
                   );
-                  render::set_hand_rotation(1.5 * lento * m, 18.0 * m, (5.0 + 2.0 * outro) * m);
+                  render::set_hand_rotation(
+                      (3.0 * (t * 2.2).sin() - 35.0 * arco) * m,
+                      (2.0 * (t * 1.1).cos() + 25.0 * arco) * m,
+                      (4.0 * (t * 1.1).sin() + 75.0 * volta) * m,
+                  );
               }
           }
           impl Mod for VoidHands {
               fn init() -> Result<(Self, Registration), String> {
                   input::register_key(TECLA, "Void Hands", "key.keyboard.f9")?;
-                  let estado = Self { ligado: true, mistura: 0.0, relogio: 0.0 };
+                  input::register_key(GIRO, "Void Hands: giro", "key.keyboard.r")?;
+                  let estado = Self { ligado: true, mistura: 0.0, relogio: 0.0, giro: 0.0 };
                   estado.animacoes();
                   estado.posicionar();
                   Ok((estado, Registration::new().on_frame()))
@@ -98,11 +107,15 @@ jobs:
                           self.ligado = !self.ligado;
                           self.animacoes();
                       }
+                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO) && self.ligado {
+                          self.giro = DURACAO_GIRO;
+                      }
                   }
                   let passo = dt / TRANSICAO;
                   let alvo = if self.ligado { 1.0 } else { 0.0 };
                   self.mistura += (alvo - self.mistura).clamp(-passo, passo);
                   self.relogio += dt;
+                  self.giro = (self.giro - dt).max(0.0);
                   self.posicionar();
               }
           }
