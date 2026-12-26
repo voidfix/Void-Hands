@@ -15,8 +15,8 @@ jobs:
           cat > horizon-mod.toml <<'FIM'
           id = "void_hands"
           name = "Void Hands"
-          version = "0.6.0"
-          description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga, R gira a ferramenta."
+          version = "0.8.0"
+          description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga."
           authors = ["Fexxx"]
           api = "0.1"
           side = "client"
@@ -28,7 +28,7 @@ jobs:
           cat > Cargo.toml <<'FIM'
           [package]
           name = "void_hands"
-          version = "0.6.0"
+          version = "0.8.0"
           edition = "2024"
           publish = false
           [lib]
@@ -51,14 +51,13 @@ jobs:
           };
           const ARQUIVO: &str = "void_hands_v6.txt";
           const LIGAR: &str = "ligar";
-          const GIRO: &str = "giro";
-          const DURACAO_GIRO: f32 = 1.0;
+          const DURACAO_ARRUMAR: f32 = 1.4;
           const ID_LIGADO: u32 = 0;
           const ID_BRACO: u32 = 1;
           const ID_PADRAO: u32 = 2;
           const ID_SLIDER: u32 = 10;
           const PASSOS: u32 = 100;
-          const TOTAL: usize = 13;
+          const TOTAL: usize = 14;
           const ABERTURA: usize = 4;
           const TORCE: usize = 6;
           const RESPIRA: usize = 7;
@@ -67,6 +66,7 @@ jobs:
           const GOLPE: usize = 10;
           const TROCA: usize = 11;
           const MINHAS: usize = 12;
+          const ESPERA: usize = 13;
           type Pose = [f32; 6];
           const ESPADA: [Pose; 2] = [[0.10, 0.08, 0.02, 12.0, 14.0, 10.0], [-0.18, -0.08, -0.14, -14.0, -26.0, -30.0]];
           const FERRAMENTA: [Pose; 2] = [[0.02, 0.12, 0.06, 24.0, 4.0, 0.0], [-0.08, -0.10, -0.16, -28.0, -12.0, -8.0]];
@@ -106,6 +106,7 @@ jobs:
               ("golpe", "Inclinação do jogo", 1.00, 0.00, 2.00),
               ("troca", "Troca de item", 1.50, 0.00, 2.00),
               ("minhas", "Meus movimentos", 1.00, 0.00, 2.00),
+              ("espera", "Arrumar a mão após (s)", 8.0, 3.0, 30.0),
           ];
           struct VoidHands {
               ligado: bool,
@@ -113,14 +114,18 @@ jobs:
               alvo: [f32; TOTAL],
               atual: [f32; TOTAL],
               mistura: f32,
-              giro: f32,
+              parado: f32,
+              arrumar: f32,
+              peso: f32,
+              lanca: bool,
+              item: Option<String>,
               fase: f32,
               movimento: [Pose; 2],
           }
           impl VoidHands {
               fn novo() -> Self {
                   let padrao = OPCOES.map(|o| o.2);
-                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, giro: 0.0, fase: 1.0, movimento: SOCO }
+                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, parado: 0.0, arrumar: 1.0, peso: 0.0, lanca: false, item: None, fase: 1.0, movimento: SOCO }
               }
               fn carregar() -> Self {
                   let mut v = Self::novo();
@@ -153,7 +158,7 @@ jobs:
                   let f = |v: f32| if l { v } else { 0.0 };
                   render::set_hand_animations(HandAnimations {
                       enabled: l,
-                      arm_holds_items: l && self.braco && self.giro <= 0.0,
+                      arm_holds_items: l && self.braco && !self.lanca,
                       sway: f(self.alvo[BALANCO]),
                       bob: f(self.alvo[PASSO]),
                       breathe: f(self.alvo[RESPIRA]),
@@ -169,17 +174,21 @@ jobs:
                   let forca = c.abs() * v[MINHAS];
                   let a = self.movimento[lado].map(|n| n * forca);
                   render::set_hand_size(0.75 + (v[0] - 0.75) * m);
-                  render::set_hand_offset((v[1] + a[0]) * m, (v[2] + a[1]) * m, (v[3] + a[2]) * m);
-                  if self.giro > 0.0 {
-                      let p = suavizar(1.0 - self.giro / DURACAO_GIRO);
-                      render::set_hand_rotation(0.0, 0.0, 90.0 * (p * std::f32::consts::TAU).sin());
+                  let g = arrumando(self.arrumar) * self.peso;
+                  render::set_hand_offset((v[1] + a[0] + 0.02 * g) * m, (v[2] + a[1] - 0.14 * g) * m, (v[3] + a[2] + 0.03 * g) * m);
+                  if self.lanca {
+                      render::set_hand_size(0.75);
+                      render::set_hand_offset(0.0, 0.0, 0.0);
+                  }
+                  if self.lanca {
+                      render::set_hand_rotation(0.0, 0.0, 0.0);
                   } else {
-                      render::set_hand_rotation((v[5] + a[3]) * m, (v[4] + a[4]) * m, (v[6] + a[5]) * m);
+                      render::set_hand_rotation((v[5] + a[3] - 16.0 * g) * m, (v[4] + a[4]) * m, (v[6] + a[5]) * m);
                   }
               }
               fn rotulo(&self, i: usize) -> String {
                   let n = self.alvo[i];
-                  if (ABERTURA..=TORCE).contains(&i) {
+                  if (ABERTURA..=TORCE).contains(&i) || i == ESPERA {
                       format!("{}: {:.0}", OPCOES[i].1, n)
                   } else {
                       format!("{}: {:.2}", OPCOES[i].1, n)
@@ -207,6 +216,17 @@ jobs:
                   ui::set_resets(&resets);
               }
           }
+          fn arrumando(p: f32) -> f32 {
+              if p >= 1.0 {
+                  0.0
+              } else if p < 0.40 {
+                  suavizar(p / 0.40)
+              } else if p < 0.70 {
+                  1.0 - 1.15 * suavizar((p - 0.40) / 0.30)
+              } else {
+                  -0.15 * (1.0 - suavizar((p - 0.70) / 0.30))
+              }
+          }
           fn suavizar(x: f32) -> f32 {
               let x = x.clamp(0.0, 1.0);
               x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
@@ -214,7 +234,6 @@ jobs:
           impl Mod for VoidHands {
               fn init() -> Result<(Self, Registration), String> {
                   input::register_key(LIGAR, "Void Hands", "key.keyboard.f9")?;
-                  input::register_key(GIRO, "Void Hands: giro", "key.keyboard.r")?;
                   ui::set_settings_see_through(true);
                   let v = Self::carregar();
                   v.animacoes();
@@ -231,20 +250,12 @@ jobs:
                           self.salvar();
                           self.pagina();
                       }
-                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO)
-                          && self.ligado
-                          && self.giro <= 0.0
-                          && input::held().is_some()
-                      {
-                          self.giro = DURACAO_GIRO;
-                          self.animacoes();
-                      }
                   }
-                  if self.giro > 0.0 {
-                      self.giro = (self.giro - dt).max(0.0);
-                      if self.giro <= 0.0 {
-                          self.animacoes();
-                      }
+                  let lanca = input::held().is_some_and(|i| i.id.ends_with("_spear"));
+                  if lanca != self.lanca {
+                      self.lanca = lanca;
+                      self.fase = 1.0;
+                      self.animacoes();
                   }
                   let apertado = |nome: &str| input::mapping(nome).is_some_and(|b| b.down);
                   let bater = apertado("key.attack");
@@ -252,7 +263,7 @@ jobs:
                   if self.fase < 1.0 {
                       self.fase = (self.fase + dt / 0.30).min(1.0);
                   }
-                  if self.fase >= 1.0 && self.ligado && self.giro <= 0.0 && (bater || usar) {
+                  if self.fase >= 1.0 && self.ligado && !self.lanca && (bater || usar) {
                       let item = input::held();
                       if bater {
                           self.movimento = golpe_de(item.as_ref().map(|i| i.id.as_str()));
@@ -260,6 +271,29 @@ jobs:
                       } else if item.is_some() {
                           self.movimento = COLOCAR;
                           self.fase = 0.0;
+                      }
+                  }
+                  let mexendo = bater
+                      || usar
+                      || ["key.forward", "key.back", "key.left", "key.right", "key.jump", "key.sneak"]
+                          .iter()
+                          .any(|n| apertado(n));
+                  let item = input::held().map(|i| i.id);
+                  if mexendo || item != self.item || item.is_none() || lanca || !self.ligado {
+                      self.item = item;
+                      self.parado = 0.0;
+                      self.peso = (self.peso - dt / 0.15).max(0.0);
+                      if self.peso <= 0.0 {
+                          self.arrumar = 1.0;
+                      }
+                  } else {
+                      self.parado += dt;
+                      if self.arrumar < 1.0 {
+                          self.arrumar = (self.arrumar + dt / DURACAO_ARRUMAR).min(1.0);
+                      } else if self.parado >= self.alvo[ESPERA] {
+                          self.parado = 0.0;
+                          self.arrumar = 0.0;
+                          self.peso = 1.0;
                       }
                   }
                   let k = 1.0 - (-dt * 12.0).exp();
