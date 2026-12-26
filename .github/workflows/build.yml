@@ -1,1 +1,121 @@
 
+name: Compilar Void Hands
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: WandersTest3/Pojarush_Test3
+      - name: Criar o mod
+        run: |
+          mkdir -p horizon/mods/void-hands/src
+          cd horizon/mods/void-hands
+          cat > horizon-mod.toml <<'FIM'
+          id = "void_hands"
+          name = "Void Hands"
+          version = "0.1.0"
+          description = "Animações suaves da mão em primeira pessoa. F9 liga ou desliga."
+          authors = ["Fexxx"]
+          api = "0.1"
+          side = "client"
+          capabilities = ["render", "input"]
+          experimental = ["render", "input"]
+          minecraft = "26.3"
+          license = "MIT"
+          FIM
+          cat > Cargo.toml <<'FIM'
+          [package]
+          name = "void_hands"
+          version = "0.1.0"
+          edition = "2024"
+          publish = false
+          [lib]
+          crate-type = ["cdylib"]
+          [dependencies]
+          horizon-mod-sdk = { path = "../../crates/horizon-mod-sdk" }
+          [profile.release]
+          opt-level = "s"
+          lto = true
+          strip = true
+          [workspace]
+          FIM
+          cat > src/lib.rs <<'FIM'
+          use horizon_mod_sdk::{
+              Mod, Registration,
+              input::{self, Event},
+              render::{self, HandAnimations},
+          };
+          const TECLA: &str = "ligar";
+          const TAMANHO_NORMAL: f32 = 0.75;
+          const TAMANHO: f32 = 0.60;
+          const TRANSICAO: f32 = 0.35;
+          struct VoidHands {
+              ligado: bool,
+              mistura: f32,
+              relogio: f32,
+          }
+          impl VoidHands {
+              fn animacoes(&self) {
+                  let l = self.ligado;
+                  let forca = |v: f32| if l { v } else { 0.0 };
+                  render::set_hand_animations(HandAnimations {
+                      enabled: l,
+                      arm_holds_items: l,
+                      sway: forca(0.75),
+                      bob: forca(0.70),
+                      breathe: forca(0.90),
+                      swing: forca(1.10),
+                      equip: forca(1.50),
+                  });
+              }
+              fn posicionar(&self) {
+                  let m = self.mistura * self.mistura * (3.0 - 2.0 * self.mistura);
+                  let lento = (self.relogio * 1.6).sin();
+                  let outro = (self.relogio * 0.9).cos();
+                  render::set_hand_size(TAMANHO_NORMAL + (TAMANHO - TAMANHO_NORMAL) * m);
+                  render::set_hand_offset(
+                      (-0.12 + 0.010 * outro) * m,
+                      (0.015 * lento) * m,
+                      0.08 * m,
+                  );
+                  render::set_hand_rotation(1.5 * lento * m, 18.0 * m, (5.0 + 2.0 * outro) * m);
+              }
+          }
+          impl Mod for VoidHands {
+              fn init() -> Result<(Self, Registration), String> {
+                  input::register_key(TECLA, "Void Hands", "key.keyboard.f9")?;
+                  let estado = Self { ligado: true, mistura: 0.0, relogio: 0.0 };
+                  estado.animacoes();
+                  estado.posicionar();
+                  Ok((estado, Registration::new().on_frame()))
+              }
+              fn frame(&mut self, segundos: f32) {
+                  let dt = segundos.clamp(0.0, 0.1);
+                  for evento in input::poll() {
+                      if matches!(evento, Event::KeyDown(ref k) if k == TECLA) {
+                          self.ligado = !self.ligado;
+                          self.animacoes();
+                      }
+                  }
+                  let passo = dt / TRANSICAO;
+                  let alvo = if self.ligado { 1.0 } else { 0.0 };
+                  self.mistura += (alvo - self.mistura).clamp(-passo, passo);
+                  self.relogio += dt;
+                  self.posicionar();
+              }
+          }
+          horizon_mod_sdk::export_mod!(VoidHands);
+          FIM
+      - name: Compilar
+        working-directory: horizon
+        run: |
+          rustup target add wasm32-unknown-unknown wasm32-wasip2
+          cargo build --profile fast -p cargo-pojarush-mod
+          cd mods/void-hands
+          ../../target/fast/cargo-pojarush-mod build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: void-hands
+          path: horizon/mods/void-hands/target/horizon-mod/*.hmod
