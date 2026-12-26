@@ -7,6 +7,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: WandersTest3/Pojarush_Test3
+          ref: Pojarush-V3.0.2
       - name: Criar o mod
         run: |
           mkdir -p horizon/mods/void-hands/src
@@ -14,8 +15,8 @@ jobs:
           cat > horizon-mod.toml <<'FIM'
           id = "void_hands"
           name = "Void Hands"
-          version = "0.3.0"
-          description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga, R faz um giro."
+          version = "0.6.0"
+          description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga, R gira a ferramenta."
           authors = ["Fexxx"]
           api = "0.1"
           side = "client"
@@ -27,7 +28,7 @@ jobs:
           cat > Cargo.toml <<'FIM'
           [package]
           name = "void_hands"
-          version = "0.3.0"
+          version = "0.6.0"
           edition = "2024"
           publish = false
           [lib]
@@ -48,42 +49,63 @@ jobs:
               storage,
               ui::{self, ButtonWidget, SliderWidget, WidgetV2 as Widget},
           };
-          use std::f32::consts::{PI, TAU};
-          const ARQUIVO: &str = "void_hands.txt";
+          const ARQUIVO: &str = "void_hands_v6.txt";
           const LIGAR: &str = "ligar";
           const GIRO: &str = "giro";
+          const DURACAO_GIRO: f32 = 1.0;
           const ID_LIGADO: u32 = 0;
           const ID_BRACO: u32 = 1;
           const ID_PADRAO: u32 = 2;
           const ID_SLIDER: u32 = 10;
           const PASSOS: u32 = 100;
-          const DURACAO_GIRO: f32 = 1.1;
-          const TOTAL: usize = 12;
-          const TAMANHO: usize = 0;
-          const LADO: usize = 1;
-          const ALTURA: usize = 2;
-          const FRENTE: usize = 3;
+          const TOTAL: usize = 13;
           const ABERTURA: usize = 4;
-          const INCLINA: usize = 5;
           const TORCE: usize = 6;
-          const FLUTUA: usize = 7;
+          const RESPIRA: usize = 7;
           const BALANCO: usize = 8;
           const PASSO: usize = 9;
           const GOLPE: usize = 10;
-          const SUAVE: usize = 11;
+          const TROCA: usize = 11;
+          const MINHAS: usize = 12;
+          type Pose = [f32; 6];
+          const ESPADA: [Pose; 2] = [[0.10, 0.08, 0.02, 12.0, 14.0, 10.0], [-0.18, -0.08, -0.14, -14.0, -26.0, -30.0]];
+          const FERRAMENTA: [Pose; 2] = [[0.02, 0.12, 0.06, 24.0, 4.0, 0.0], [-0.08, -0.10, -0.16, -28.0, -12.0, -8.0]];
+          const SOCO: [Pose; 2] = [[0.03, -0.02, 0.10, -4.0, 6.0, 0.0], [-0.12, 0.05, -0.30, 6.0, -10.0, 0.0]];
+          const COLOCAR: [Pose; 2] = [[0.00, 0.03, 0.04, 5.0, 0.0, 0.0], [-0.07, -0.04, -0.18, -10.0, -8.0, 0.0]];
+          fn curva(p: f32) -> f32 {
+              if p < 0.25 {
+                  -suavizar(p / 0.25)
+              } else if p < 0.55 {
+                  -1.0 + 2.0 * suavizar((p - 0.25) / 0.30)
+              } else {
+                  1.0 - suavizar((p - 0.55) / 0.45)
+              }
+          }
+          fn golpe_de(item: Option<&str>) -> [Pose; 2] {
+              let Some(id) = item else { return SOCO };
+              let nome = id.rsplit(':').next().unwrap_or(id);
+              if nome.ends_with("_sword") || nome == "mace" || nome == "trident" {
+                  ESPADA
+              } else if ["_pickaxe", "_axe", "_shovel", "_hoe"].iter().any(|f| nome.ends_with(f)) {
+                  FERRAMENTA
+              } else {
+                  SOCO
+              }
+          }
           const OPCOES: [(&str, &str, f32, f32, f32); TOTAL] = [
-              ("tamanho", "Tamanho do braço", 0.50, 0.10, 1.50),
-              ("lado", "Braço para o lado", -0.28, -0.50, 0.50),
+              ("tamanho", "Tamanho do braço", 0.65, 0.10, 1.50),
+              ("lado", "Braço para o lado", 0.00, -0.50, 0.50),
               ("altura", "Altura do braço", 0.00, -0.50, 0.50),
-              ("frente", "Braço frente/trás", 0.18, -0.50, 0.50),
-              ("abertura", "Abertura (graus)", 35.0, -90.0, 90.0),
+              ("frente", "Braço frente/trás", 0.00, -0.50, 0.50),
+              ("abertura", "Abertura (graus)", 0.0, -90.0, 90.0),
               ("inclina", "Inclinação (graus)", 0.0, -90.0, 90.0),
-              ("torce", "Giro do braço (graus)", 5.0, -90.0, 90.0),
-              ("flutua", "Flutuação", 1.00, 0.00, 2.00),
-              ("balanco", "Balanço ao virar", 0.80, 0.00, 1.00),
-              ("passo", "Balanço ao andar", 0.80, 0.00, 1.00),
-              ("golpe", "Força do golpe", 1.40, 0.00, 2.00),
-              ("suave", "Suavidade", 0.50, 0.00, 1.00),
+              ("torce", "Giro do braço (graus)", 0.0, -90.0, 90.0),
+              ("respira", "Respiração", 1.00, 0.00, 2.00),
+              ("balanco", "Balanço ao virar", 0.70, 0.00, 1.00),
+              ("passo", "Balanço ao andar", 0.70, 0.00, 1.00),
+              ("golpe", "Inclinação do jogo", 1.00, 0.00, 2.00),
+              ("troca", "Troca de item", 1.50, 0.00, 2.00),
+              ("minhas", "Meus movimentos", 1.00, 0.00, 2.00),
           ];
           struct VoidHands {
               ligado: bool,
@@ -91,13 +113,14 @@ jobs:
               alvo: [f32; TOTAL],
               atual: [f32; TOTAL],
               mistura: f32,
-              relogio: f32,
               giro: f32,
+              fase: f32,
+              movimento: [Pose; 2],
           }
           impl VoidHands {
               fn novo() -> Self {
                   let padrao = OPCOES.map(|o| o.2);
-                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, relogio: 0.0, giro: 0.0 }
+                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, giro: 0.0, fase: 1.0, movimento: SOCO }
               }
               fn carregar() -> Self {
                   let mut v = Self::novo();
@@ -130,33 +153,29 @@ jobs:
                   let f = |v: f32| if l { v } else { 0.0 };
                   render::set_hand_animations(HandAnimations {
                       enabled: l,
-                      arm_holds_items: l && self.braco,
+                      arm_holds_items: l && self.braco && self.giro <= 0.0,
                       sway: f(self.alvo[BALANCO]),
                       bob: f(self.alvo[PASSO]),
-                      breathe: f(0.6 * self.alvo[FLUTUA]),
+                      breathe: f(self.alvo[RESPIRA]),
                       swing: f(self.alvo[GOLPE]),
-                      equip: f(2.0),
+                      equip: f(self.alvo[TROCA]),
                   });
               }
               fn posicionar(&self) {
                   let m = suavizar(self.mistura);
                   let v = &self.atual;
-                  let t = self.relogio;
-                  let f = v[FLUTUA];
-                  let p = if self.giro > 0.0 { suavizar(1.0 - self.giro / DURACAO_GIRO) } else { 0.0 };
-                  let arco = (p * PI).sin().powi(2);
-                  let volta = (p * TAU).sin();
-                  render::set_hand_size(0.75 + (v[TAMANHO] - 0.75) * m);
-                  render::set_hand_offset(
-                      (v[LADO] + 0.012 * f * (t * 1.1).sin() - 0.08 * arco) * m,
-                      (v[ALTURA] + 0.016 * f * (t * 2.2).sin() + 0.12 * arco) * m,
-                      (v[FRENTE] + 0.008 * f * (t * 0.7).sin()) * m,
-                  );
-                  render::set_hand_rotation(
-                      (v[INCLINA] + 1.8 * f * (t * 2.2 + 0.6).sin() - 25.0 * arco) * m,
-                      (v[ABERTURA] + 1.5 * f * (t * 1.1 + 0.4).cos() + 18.0 * arco) * m,
-                      (v[TORCE] + 2.5 * f * (t * 0.7 + 1.0).sin() + 55.0 * volta) * m,
-                  );
+                  let c = if self.fase < 1.0 { curva(self.fase) } else { 0.0 };
+                  let lado = if c < 0.0 { 0 } else { 1 };
+                  let forca = c.abs() * v[MINHAS];
+                  let a = self.movimento[lado].map(|n| n * forca);
+                  render::set_hand_size(0.75 + (v[0] - 0.75) * m);
+                  render::set_hand_offset((v[1] + a[0]) * m, (v[2] + a[1]) * m, (v[3] + a[2]) * m);
+                  if self.giro > 0.0 {
+                      let p = suavizar(1.0 - self.giro / DURACAO_GIRO);
+                      render::set_hand_rotation(0.0, 0.0, 90.0 * (p * std::f32::consts::TAU).sin());
+                  } else {
+                      render::set_hand_rotation((v[5] + a[3]) * m, (v[4] + a[4]) * m, (v[6] + a[5]) * m);
+                  }
               }
               fn rotulo(&self, i: usize) -> String {
                   let n = self.alvo[i];
@@ -212,19 +231,44 @@ jobs:
                           self.salvar();
                           self.pagina();
                       }
-                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO) && self.ligado && self.giro <= 0.0 {
+                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO)
+                          && self.ligado
+                          && self.giro <= 0.0
+                          && input::held().is_some()
+                      {
                           self.giro = DURACAO_GIRO;
+                          self.animacoes();
                       }
                   }
-                  let k = 1.0 - (-dt * (20.0 - 16.0 * self.alvo[SUAVE])).exp();
+                  if self.giro > 0.0 {
+                      self.giro = (self.giro - dt).max(0.0);
+                      if self.giro <= 0.0 {
+                          self.animacoes();
+                      }
+                  }
+                  let apertado = |nome: &str| input::mapping(nome).is_some_and(|b| b.down);
+                  let bater = apertado("key.attack");
+                  let usar = apertado("key.use");
+                  if self.fase < 1.0 {
+                      self.fase = (self.fase + dt / 0.30).min(1.0);
+                  }
+                  if self.fase >= 1.0 && self.ligado && self.giro <= 0.0 && (bater || usar) {
+                      let item = input::held();
+                      if bater {
+                          self.movimento = golpe_de(item.as_ref().map(|i| i.id.as_str()));
+                          self.fase = 0.0;
+                      } else if item.is_some() {
+                          self.movimento = COLOCAR;
+                          self.fase = 0.0;
+                      }
+                  }
+                  let k = 1.0 - (-dt * 12.0).exp();
                   for i in 0..TOTAL {
                       self.atual[i] += (self.alvo[i] - self.atual[i]) * k;
                   }
                   let passo = dt / 0.45;
                   let fim = if self.ligado { 1.0 } else { 0.0 };
                   self.mistura += (fim - self.mistura).clamp(-passo, passo);
-                  self.relogio = (self.relogio + dt) % (TAU * 10.0);
-                  self.giro = (self.giro - dt).max(0.0);
                   self.posicionar();
               }
               fn ui_select(&mut self, id: u32, linha: u32) {
