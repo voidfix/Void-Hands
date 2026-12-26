@@ -14,20 +14,20 @@ jobs:
           cat > horizon-mod.toml <<'FIM'
           id = "void_hands"
           name = "Void Hands"
-          version = "0.2.0"
-          description = "Animações suaves da mão em primeira pessoa. F9 liga ou desliga, R faz um giro."
+          version = "0.3.0"
+          description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga, R faz um giro."
           authors = ["Fexxx"]
           api = "0.1"
           side = "client"
-          capabilities = ["render", "input"]
-          experimental = ["render", "input"]
+          capabilities = ["render", "input", "ui", "storage"]
+          experimental = ["render", "input", "ui"]
           minecraft = "26.3"
           license = "MIT"
           FIM
           cat > Cargo.toml <<'FIM'
           [package]
           name = "void_hands"
-          version = "0.2.0"
+          version = "0.3.0"
           edition = "2024"
           publish = false
           [lib]
@@ -45,78 +45,224 @@ jobs:
               Mod, Registration,
               input::{self, Event},
               render::{self, HandAnimations},
+              storage,
+              ui::{self, ButtonWidget, SliderWidget, WidgetV2 as Widget},
           };
-          const TECLA: &str = "ligar";
+          use std::f32::consts::{PI, TAU};
+          const ARQUIVO: &str = "void_hands.txt";
+          const LIGAR: &str = "ligar";
           const GIRO: &str = "giro";
-          const DURACAO_GIRO: f32 = 0.9;
-          const TAMANHO_NORMAL: f32 = 0.75;
-          const TAMANHO: f32 = 0.70;
-          const TRANSICAO: f32 = 0.35;
+          const ID_LIGADO: u32 = 0;
+          const ID_BRACO: u32 = 1;
+          const ID_PADRAO: u32 = 2;
+          const ID_SLIDER: u32 = 10;
+          const PASSOS: u32 = 100;
+          const DURACAO_GIRO: f32 = 1.1;
+          const TOTAL: usize = 12;
+          const TAMANHO: usize = 0;
+          const LADO: usize = 1;
+          const ALTURA: usize = 2;
+          const FRENTE: usize = 3;
+          const ABERTURA: usize = 4;
+          const INCLINA: usize = 5;
+          const TORCE: usize = 6;
+          const FLUTUA: usize = 7;
+          const BALANCO: usize = 8;
+          const PASSO: usize = 9;
+          const GOLPE: usize = 10;
+          const SUAVE: usize = 11;
+          const OPCOES: [(&str, &str, f32, f32, f32); TOTAL] = [
+              ("tamanho", "Tamanho do braço", 0.50, 0.10, 1.50),
+              ("lado", "Braço para o lado", -0.28, -0.50, 0.50),
+              ("altura", "Altura do braço", 0.00, -0.50, 0.50),
+              ("frente", "Braço frente/trás", 0.18, -0.50, 0.50),
+              ("abertura", "Abertura (graus)", 35.0, -90.0, 90.0),
+              ("inclina", "Inclinação (graus)", 0.0, -90.0, 90.0),
+              ("torce", "Giro do braço (graus)", 5.0, -90.0, 90.0),
+              ("flutua", "Flutuação", 1.00, 0.00, 2.00),
+              ("balanco", "Balanço ao virar", 0.80, 0.00, 1.00),
+              ("passo", "Balanço ao andar", 0.80, 0.00, 1.00),
+              ("golpe", "Força do golpe", 1.40, 0.00, 2.00),
+              ("suave", "Suavidade", 0.50, 0.00, 1.00),
+          ];
           struct VoidHands {
               ligado: bool,
+              braco: bool,
+              alvo: [f32; TOTAL],
+              atual: [f32; TOTAL],
               mistura: f32,
               relogio: f32,
               giro: f32,
           }
           impl VoidHands {
+              fn novo() -> Self {
+                  let padrao = OPCOES.map(|o| o.2);
+                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, relogio: 0.0, giro: 0.0 }
+              }
+              fn carregar() -> Self {
+                  let mut v = Self::novo();
+                  let texto = storage::get(ARQUIVO).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+                  for (chave, valor) in texto.lines().filter_map(|l| l.split_once('=')) {
+                      match chave {
+                          "ligado" => v.ligado = valor == "1",
+                          "braco" => v.braco = valor == "1",
+                          _ => {
+                              if let (Some(i), Ok(n)) = (OPCOES.iter().position(|o| o.0 == chave), valor.parse::<f32>()) {
+                                  if n.is_finite() {
+                                      v.alvo[i] = n.clamp(OPCOES[i].3, OPCOES[i].4);
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  v.atual = v.alvo;
+                  v
+              }
+              fn salvar(&self) {
+                  let mut texto = format!("ligado={}\nbraco={}\n", u32::from(self.ligado), u32::from(self.braco));
+                  for (o, n) in OPCOES.iter().zip(self.alvo) {
+                      texto.push_str(&format!("{}={n:.3}\n", o.0));
+                  }
+                  let _ = storage::set(ARQUIVO, texto.as_bytes());
+              }
               fn animacoes(&self) {
                   let l = self.ligado;
-                  let forca = |v: f32| if l { v } else { 0.0 };
+                  let f = |v: f32| if l { v } else { 0.0 };
                   render::set_hand_animations(HandAnimations {
                       enabled: l,
-                      arm_holds_items: false,
-                      sway: forca(1.00),
-                      bob: forca(1.00),
-                      breathe: forca(1.60),
-                      swing: forca(2.00),
-                      equip: forca(2.00),
+                      arm_holds_items: l && self.braco,
+                      sway: f(self.alvo[BALANCO]),
+                      bob: f(self.alvo[PASSO]),
+                      breathe: f(0.6 * self.alvo[FLUTUA]),
+                      swing: f(self.alvo[GOLPE]),
+                      equip: f(2.0),
                   });
               }
               fn posicionar(&self) {
-                  let m = self.mistura * self.mistura * (3.0 - 2.0 * self.mistura);
+                  let m = suavizar(self.mistura);
+                  let v = &self.atual;
                   let t = self.relogio;
-                  let p = if self.giro > 0.0 { 1.0 - self.giro / DURACAO_GIRO } else { 0.0 };
-                  let arco = (p * std::f32::consts::PI).sin();
-                  let volta = (p * std::f32::consts::TAU).sin();
-                  render::set_hand_size(TAMANHO_NORMAL + (TAMANHO - TAMANHO_NORMAL) * m);
+                  let f = v[FLUTUA];
+                  let p = if self.giro > 0.0 { suavizar(1.0 - self.giro / DURACAO_GIRO) } else { 0.0 };
+                  let arco = (p * PI).sin().powi(2);
+                  let volta = (p * TAU).sin();
+                  render::set_hand_size(0.75 + (v[TAMANHO] - 0.75) * m);
                   render::set_hand_offset(
-                      (0.020 * (t * 1.1).sin() - 0.10 * arco) * m,
-                      (0.025 * (t * 2.2).sin() + 0.14 * arco) * m,
-                      0.06 * arco * m,
+                      (v[LADO] + 0.012 * f * (t * 1.1).sin() - 0.08 * arco) * m,
+                      (v[ALTURA] + 0.016 * f * (t * 2.2).sin() + 0.12 * arco) * m,
+                      (v[FRENTE] + 0.008 * f * (t * 0.7).sin()) * m,
                   );
                   render::set_hand_rotation(
-                      (3.0 * (t * 2.2).sin() - 35.0 * arco) * m,
-                      (2.0 * (t * 1.1).cos() + 25.0 * arco) * m,
-                      (4.0 * (t * 1.1).sin() + 75.0 * volta) * m,
+                      (v[INCLINA] + 1.8 * f * (t * 2.2 + 0.6).sin() - 25.0 * arco) * m,
+                      (v[ABERTURA] + 1.5 * f * (t * 1.1 + 0.4).cos() + 18.0 * arco) * m,
+                      (v[TORCE] + 2.5 * f * (t * 0.7 + 1.0).sin() + 55.0 * volta) * m,
                   );
               }
+              fn rotulo(&self, i: usize) -> String {
+                  let n = self.alvo[i];
+                  if (ABERTURA..=TORCE).contains(&i) {
+                      format!("{}: {:.0}", OPCOES[i].1, n)
+                  } else {
+                      format!("{}: {:.2}", OPCOES[i].1, n)
+                  }
+              }
+              fn pagina(&self) {
+                  let sim = |b: bool| if b { "Ligado" } else { "Desligado" };
+                  let mut itens = vec![
+                      Widget::Button(ButtonWidget { id: ID_LIGADO, label: format!("Void Hands: {}", sim(self.ligado)) }),
+                      Widget::Button(ButtonWidget { id: ID_BRACO, label: format!("Braço segura itens: {}", sim(self.braco)) }),
+                  ];
+                  for (i, o) in OPCOES.iter().enumerate() {
+                      let posicao = ((self.alvo[i] - o.3) / (o.4 - o.3) * PASSOS as f32).round() as u32;
+                      itens.push(Widget::Slider(SliderWidget {
+                          id: ID_SLIDER + i as u32,
+                          label: self.rotulo(i),
+                          steps: PASSOS,
+                          position: posicao,
+                      }));
+                  }
+                  itens.push(Widget::Button(ButtonWidget { id: ID_PADRAO, label: "Restaurar padrões".into() }));
+                  ui::set_settings_v2(&itens);
+                  let mut resets = vec![ID_LIGADO, ID_BRACO];
+                  resets.extend((0..TOTAL as u32).map(|i| ID_SLIDER + i));
+                  ui::set_resets(&resets);
+              }
+          }
+          fn suavizar(x: f32) -> f32 {
+              let x = x.clamp(0.0, 1.0);
+              x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
           }
           impl Mod for VoidHands {
               fn init() -> Result<(Self, Registration), String> {
-                  input::register_key(TECLA, "Void Hands", "key.keyboard.f9")?;
+                  input::register_key(LIGAR, "Void Hands", "key.keyboard.f9")?;
                   input::register_key(GIRO, "Void Hands: giro", "key.keyboard.r")?;
-                  let estado = Self { ligado: true, mistura: 0.0, relogio: 0.0, giro: 0.0 };
-                  estado.animacoes();
-                  estado.posicionar();
-                  Ok((estado, Registration::new().on_frame()))
+                  ui::set_settings_see_through(true);
+                  let v = Self::carregar();
+                  v.animacoes();
+                  v.posicionar();
+                  v.pagina();
+                  Ok((v, Registration::new().on_frame()))
               }
               fn frame(&mut self, segundos: f32) {
                   let dt = segundos.clamp(0.0, 0.1);
                   for evento in input::poll() {
-                      if matches!(evento, Event::KeyDown(ref k) if k == TECLA) {
+                      if matches!(evento, Event::KeyDown(ref k) if k == LIGAR) {
                           self.ligado = !self.ligado;
                           self.animacoes();
+                          self.salvar();
+                          self.pagina();
                       }
-                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO) && self.ligado {
+                      if matches!(evento, Event::KeyDown(ref k) if k == GIRO) && self.ligado && self.giro <= 0.0 {
                           self.giro = DURACAO_GIRO;
                       }
                   }
-                  let passo = dt / TRANSICAO;
-                  let alvo = if self.ligado { 1.0 } else { 0.0 };
-                  self.mistura += (alvo - self.mistura).clamp(-passo, passo);
-                  self.relogio += dt;
+                  let k = 1.0 - (-dt * (20.0 - 16.0 * self.alvo[SUAVE])).exp();
+                  for i in 0..TOTAL {
+                      self.atual[i] += (self.alvo[i] - self.atual[i]) * k;
+                  }
+                  let passo = dt / 0.45;
+                  let fim = if self.ligado { 1.0 } else { 0.0 };
+                  self.mistura += (fim - self.mistura).clamp(-passo, passo);
+                  self.relogio = (self.relogio + dt) % (TAU * 10.0);
                   self.giro = (self.giro - dt).max(0.0);
                   self.posicionar();
+              }
+              fn ui_select(&mut self, id: u32, linha: u32) {
+                  let reset = linha == u32::MAX;
+                  match id {
+                      ID_LIGADO => self.ligado = reset || !self.ligado,
+                      ID_BRACO => self.braco = reset || !self.braco,
+                      ID_PADRAO => {
+                          self.ligado = true;
+                          self.braco = true;
+                          self.alvo = OPCOES.map(|o| o.2);
+                      }
+                      _ => {
+                          let Some(i) = id.checked_sub(ID_SLIDER).map(|i| i as usize).filter(|i| *i < TOTAL) else {
+                              return;
+                          };
+                          let o = OPCOES[i];
+                          self.alvo[i] = if reset {
+                              o.2
+                          } else {
+                              o.3 + linha.min(PASSOS) as f32 / PASSOS as f32 * (o.4 - o.3)
+                          };
+                          self.animacoes();
+                          self.salvar();
+                          if reset {
+                              self.pagina();
+                          } else {
+                              ui::set_slider(id, linha.min(PASSOS), &self.rotulo(i));
+                          }
+                          return;
+                      }
+                  }
+                  self.animacoes();
+                  self.salvar();
+                  self.pagina();
+              }
+              fn ui_settings_opened(&mut self) {
+                  self.pagina();
               }
           }
           horizon_mod_sdk::export_mod!(VoidHands);
