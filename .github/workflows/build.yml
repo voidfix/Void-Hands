@@ -15,12 +15,12 @@ jobs:
           cat > horizon-mod.toml <<'FIM'
           id = "void_hands"
           name = "Void Hands"
-          version = "0.8.0"
+          version = "1.0.1"
           description = "Animações suaves da mão em primeira pessoa. Braço animado com menu de ajustes. F9 liga ou desliga."
           authors = ["Fexxx"]
           api = "0.1"
           side = "client"
-          capabilities = ["render", "input", "ui", "storage"]
+          capabilities = ["render", "input", "ui", "storage", "game-read"]
           experimental = ["render", "input", "ui"]
           minecraft = "26.3"
           license = "MIT"
@@ -28,7 +28,7 @@ jobs:
           cat > Cargo.toml <<'FIM'
           [package]
           name = "void_hands"
-          version = "0.8.0"
+          version = "1.0.1"
           edition = "2024"
           publish = false
           [lib]
@@ -44,6 +44,7 @@ jobs:
           cat > src/lib.rs <<'FIM'
           use horizon_mod_sdk::{
               Mod, Registration,
+              game,
               input::{self, Event},
               render::{self, HandAnimations},
               storage,
@@ -80,6 +81,19 @@ jobs:
               } else {
                   1.0 - suavizar((p - 0.55) / 0.45)
               }
+          }
+          fn comida(id: &str) -> bool {
+              let nome = id.rsplit(':').next().unwrap_or(id);
+              nome.starts_with("cooked_")
+                  || nome.ends_with("_stew")
+                  || nome.ends_with("apple")
+                  || [
+                      "bread", "beef", "porkchop", "chicken", "mutton", "rabbit", "cod", "salmon", "carrot",
+                      "golden_carrot", "potato", "baked_potato", "beetroot", "cookie", "melon_slice",
+                      "sweet_berries", "glow_berries", "pumpkin_pie", "dried_kelp", "rotten_flesh",
+                      "chorus_fruit", "tropical_fish", "beetroot_soup",
+                  ]
+                  .contains(&nome)
           }
           fn golpe_de(item: Option<&str>) -> [Pose; 2] {
               let Some(id) = item else { return SOCO };
@@ -121,11 +135,18 @@ jobs:
               item: Option<String>,
               fase: f32,
               movimento: [Pose; 2],
+              no_chao: bool,
+              pulo: f32,
+              impacto: f32,
+              corre: f32,
+              agacha: f32,
+              come: f32,
+              tempo: f32,
           }
           impl VoidHands {
               fn novo() -> Self {
                   let padrao = OPCOES.map(|o| o.2);
-                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, parado: 0.0, arrumar: 1.0, peso: 0.0, lanca: false, item: None, fase: 1.0, movimento: SOCO }
+                  Self { ligado: true, braco: true, alvo: padrao, atual: padrao, mistura: 0.0, parado: 0.0, arrumar: 1.0, peso: 0.0, lanca: false, item: None, fase: 1.0, movimento: SOCO, no_chao: true, pulo: 1.0, impacto: 0.0, corre: 0.0, agacha: 0.0, come: 0.0, tempo: 0.0 }
               }
               fn carregar() -> Self {
                   let mut v = Self::novo();
@@ -158,7 +179,7 @@ jobs:
                   let f = |v: f32| if l { v } else { 0.0 };
                   render::set_hand_animations(HandAnimations {
                       enabled: l,
-                      arm_holds_items: l && self.braco && !self.lanca,
+                      arm_holds_items: l && self.braco,
                       sway: f(self.alvo[BALANCO]),
                       bob: f(self.alvo[PASSO]),
                       breathe: f(self.alvo[RESPIRA]),
@@ -175,15 +196,20 @@ jobs:
                   let a = self.movimento[lado].map(|n| n * forca);
                   render::set_hand_size(0.75 + (v[0] - 0.75) * m);
                   let g = arrumando(self.arrumar) * self.peso;
-                  render::set_hand_offset((v[1] + a[0] + 0.02 * g) * m, (v[2] + a[1] - 0.14 * g) * m, (v[3] + a[2] + 0.03 * g) * m);
-                  if self.lanca {
-                      render::set_hand_size(0.75);
-                      render::set_hand_offset(0.0, 0.0, 0.0);
-                  }
+                  let forte = v[MINHAS];
+                  let quique = arrumando(self.pulo) * self.impacto * forte;
+                  let corre = self.corre * forte;
+                  let agacha = self.agacha * forte;
+                  let passada = (self.tempo * 11.0).sin();
+                  let mordida = (self.tempo * 24.0).sin() * self.come * forte;
+                  let x = v[1] + a[0] + 0.02 * g - 0.03 * agacha + 0.010 * mordida;
+                  let y = v[2] + a[1] - 0.14 * g - quique - (0.07 + 0.018 * passada) * corre - 0.03 * agacha + 0.025 * mordida;
+                  let z = v[3] + a[2] + 0.03 * g + 0.07 * agacha;
+                  render::set_hand_offset(x * m, y * m, z * m);
                   if self.lanca {
                       render::set_hand_rotation(0.0, 0.0, 0.0);
                   } else {
-                      render::set_hand_rotation((v[5] + a[3] - 16.0 * g) * m, (v[4] + a[4]) * m, (v[6] + a[5]) * m);
+                      render::set_hand_rotation((v[5] + a[3] - 16.0 * g - 60.0 * quique - 9.0 * corre + 4.0 * agacha + 3.0 * mordida) * m, (v[4] + a[4]) * m, (v[6] + a[5]) * m);
                   }
               }
               fn rotulo(&self, i: usize) -> String {
@@ -257,18 +283,45 @@ jobs:
                       self.fase = 1.0;
                       self.animacoes();
                   }
+                  self.tempo = (self.tempo + dt) % 3600.0;
+                  let corpo = game::status();
+                  let (mut correndo, mut agachado) = (false, false);
+                  if let Some(c) = &corpo {
+                      let chao = c.on_ground;
+                      let livre = !(c.flying || c.swimming || c.gliding || c.in_water);
+                      if livre && self.no_chao && !chao && c.velocity_y > 0.0 {
+                          self.pulo = 0.0;
+                          self.impacto = 0.08;
+                      } else if livre && !self.no_chao && chao {
+                          self.pulo = 0.0;
+                          self.impacto = 0.11;
+                      }
+                      self.no_chao = chao;
+                      correndo = c.sprinting && chao;
+                      agachado = c.sneaking && !c.flying;
+                  }
+                  self.pulo = (self.pulo + dt / 0.45).min(1.0);
+                  let suave = 1.0 - (-dt * 8.0).exp();
+                  self.corre += (f32::from(u8::from(correndo)) - self.corre) * suave;
+                  self.agacha += (f32::from(u8::from(agachado)) - self.agacha) * suave;
                   let apertado = |nome: &str| input::mapping(nome).is_some_and(|b| b.down);
                   let bater = apertado("key.attack");
                   let usar = apertado("key.use");
                   if self.fase < 1.0 {
                       self.fase = (self.fase + dt / 0.30).min(1.0);
                   }
+                  let fome = corpo.as_ref().is_some_and(|c| c.food < 20);
+                  let comendo = usar && input::held().is_some_and(|i| {
+                      let sempre = i.id.ends_with("golden_apple") || i.id.ends_with("chorus_fruit");
+                      comida(&i.id) && (fome || sempre)
+                  });
+                  self.come += (f32::from(u8::from(comendo)) - self.come) * suave;
                   if self.fase >= 1.0 && self.ligado && !self.lanca && (bater || usar) {
                       let item = input::held();
                       if bater {
                           self.movimento = golpe_de(item.as_ref().map(|i| i.id.as_str()));
                           self.fase = 0.0;
-                      } else if item.is_some() {
+                      } else if item.as_ref().is_some_and(|i| !comida(&i.id)) {
                           self.movimento = COLOCAR;
                           self.fase = 0.0;
                       }
